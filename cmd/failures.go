@@ -124,29 +124,19 @@ func runFailures(cmd *cobra.Command, args []string) error {
 	for ri, r := range results {
 		er := enrichedRun{RunResult: r, Steps: make([]enrichedStep, len(r.FailedSteps))}
 		for si, step := range r.FailedSteps {
-			failures := parser.Parse(step.Log)
-			parser.AnnotateTimestamps(failures, step.RawLog)
-			fw := "unknown"
-			if len(failures) > 0 {
-				fw = failures[0].Framework
-			}
-			er.Steps[si] = enrichedStep{
-				StepResult: step,
-				Failures:   failures,
-				Framework:  fw,
-			}
-			totalFailures += len(failures)
+			er.Steps[si] = enrichStep(step)
+			totalFailures += len(er.Steps[si].Failures)
 		}
 		enriched[ri] = er
 	}
 
-	// Drop runs where every step was cancelled (no failure conclusion found).
+	// Drop runs with nothing to show, such as ones cancelled by hand.
 	enriched = slices.DeleteFunc(enriched, func(er enrichedRun) bool {
 		return len(er.Steps) == 0
 	})
 
 	if len(enriched) == 0 {
-		fmt.Fprintf(os.Stderr, "warning: no failed runs found (all runs may have been cancelled)\n")
+		fmt.Fprintf(os.Stderr, "warning: no failed steps found (runs checked: %d, their jobs may have been cancelled)\n", len(results))
 		return nil
 	}
 
@@ -181,6 +171,24 @@ func runFailures(cmd *cobra.Command, args []string) error {
 	default:
 		return printFailuresText(enriched)
 	}
+}
+
+// noRunnerFramework stands in for a test framework on jobs that never got a runner.
+const noRunnerFramework = "no-runner"
+
+// enrichStep parses a step's log. A job that never got a runner has none, so its reason is the failure.
+func enrichStep(step runner.StepResult) enrichedStep {
+	if step.NoRunner != "" {
+		failure := parser.Failure{TestName: step.Name, Message: step.NoRunner, Framework: noRunnerFramework}
+		return enrichedStep{StepResult: step, Failures: []parser.Failure{failure}, Framework: noRunnerFramework}
+	}
+	failures := parser.Parse(step.Log)
+	parser.AnnotateTimestamps(failures, step.RawLog)
+	fw := "unknown"
+	if len(failures) > 0 {
+		fw = failures[0].Framework
+	}
+	return enrichedStep{StepResult: step, Failures: failures, Framework: fw}
 }
 
 // stepLabel returns the step name annotated with the attempt number when
@@ -263,6 +271,11 @@ func printFailuresText(enriched []enrichedRun) error {
 				fmt.Fprintf(&b, "● RUN %d — %s (%s) [%s]\n", r.RunID, r.Title, r.Date, r.Branch)
 			} else {
 				fmt.Fprintf(&b, "● RUN %d — %s (%s)\n", r.RunID, r.Title, r.Date)
+			}
+			if step.NoRunner != "" {
+				fmt.Fprintf(&b, "  Job: %s\n\n  ✗ Never got a runner\n", step.stepLabel())
+				fmt.Fprintf(&b, "      %s\n\n", strings.ReplaceAll(step.NoRunner, "\n", "\n      "))
+				continue
 			}
 			fmt.Fprintf(&b, "  Step: %s\n", step.stepLabel())
 			fmt.Fprintf(&b, "  Framework: %s\n\n", step.Framework)

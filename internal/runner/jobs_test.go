@@ -162,6 +162,76 @@ func TestGetFailedSteps_NoFailures(t *testing.T) {
 	}
 }
 
+func TestGetFailedSteps_JobsWithoutRunner(t *testing.T) {
+	const notAcquired = "The job was not acquired by Runner of type hosted even after multiple attempts"
+
+	tests := []struct {
+		name        string
+		conclusion  string
+		steps       string
+		annotations string
+		want        string
+	}{
+		{"no runner", "cancelled", `[]`, `[{"message": "` + notAcquired + `"}, {"message": "Longer queue times."}]`, notAcquired + "\nLonger queue times."},
+		{"cancelled by hand", "cancelled", `[]`, `[{"message": "The run was canceled by @octocat."}]`, ""},
+		{"no annotations", "cancelled", `[]`, `[]`, ""},
+		{"unreadable annotations", "cancelled", `[]`, `not json`, ""},
+		{"skipped", "skipped", `[]`, `[{"message": "` + notAcquired + `"}]`, ""},
+		{"cancelled while running", "cancelled", `[{"name": "Run tests", "conclusion": "cancelled"}]`, `[{"message": "` + notAcquired + `"}]`, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newStubExecutor()
+			stub.handlers["runs/300/jobs"] = `{"jobs": [{"id": 3001, "name": "All Tests", "conclusion": "` + tt.conclusion + `", "run_attempt": 3, "steps": ` + tt.steps + `}]}`
+			stub.handlers["check-runs/3001/annotations"] = tt.annotations
+
+			orig := Executor
+			Executor = stub
+			defer func() { Executor = orig }()
+
+			steps, err := GetFailedSteps(context.Background(), 300)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.want == "" {
+				if len(steps) != 0 {
+					t.Fatalf("expected no results, got %+v", steps)
+				}
+				return
+			}
+			if len(steps) != 1 {
+				t.Fatalf("expected 1 result, got %d", len(steps))
+			}
+			if want := (StepResult{Name: "All Tests", Attempt: 3, NoRunner: tt.want}); steps[0] != want {
+				t.Errorf("got %+v, want %+v", steps[0], want)
+			}
+		})
+	}
+}
+
+func TestGetFailedSteps_FailedStepAndJobWithoutRunner(t *testing.T) {
+	stub := newStubExecutor()
+	stub.handlers["runs/301/jobs"] = `{"jobs": [
+		{"id": 3011, "name": "mac", "conclusion": "cancelled", "run_attempt": 1, "steps": []},
+		{"id": 3012, "name": "linux", "conclusion": "failure", "run_attempt": 1, "steps": [{"name": "Run tests", "conclusion": "failure", "number": 1}]}
+	]}`
+	stub.handlers["check-runs/3011/annotations"] = `[{"message": "The job was not acquired by Runner of type hosted"}]`
+	stub.handlers["jobs/3012/logs"] = "FAIL: something went wrong"
+
+	orig := Executor
+	Executor = stub
+	defer func() { Executor = orig }()
+
+	steps, err := GetFailedSteps(context.Background(), 301)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(steps) != 2 || steps[0].Name != "Run tests" || steps[1].Name != "mac" {
+		t.Fatalf("expected the failed step, then the job without a runner, got %+v", steps)
+	}
+}
+
 func TestGetFailedSteps_InvalidJSON(t *testing.T) {
 	stub := newStubExecutor()
 	stub.handlers["run view 300 --json jobs"] = `not valid json`

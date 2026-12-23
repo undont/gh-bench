@@ -47,12 +47,13 @@ type RunResult struct {
 	FailedSteps []StepResult
 }
 
-// StepResult holds the output for a single failing step.
+// StepResult holds the output for a single failing step, or for a job that never got a runner.
 type StepResult struct {
-	Name    string
-	Log     string
-	RawLog  string // Timestamp-preserved, tab-prefix-stripped version
-	Attempt int    // Run attempt number; 0 or 1 means first/only attempt
+	Name     string // The job's name when NoRunner is set
+	Log      string
+	RawLog   string // Timestamp-preserved, tab-prefix-stripped version
+	Attempt  int    // Run attempt number; 0 or 1 means first/only attempt
+	NoRunner string // GitHub's reason the job never got a runner; empty for a step
 }
 
 // GHExecutor abstracts gh CLI execution for testing.

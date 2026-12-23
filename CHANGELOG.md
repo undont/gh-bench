@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.1.15] - 2026-12-23
+
+### Fixed
+- `failures` now lists jobs that never got a runner, with GitHub's reason
+
 ## [0.1.14] - 2026-11-08
 
 ### Fixed
