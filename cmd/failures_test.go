@@ -69,6 +69,17 @@ func TestFilterByOpenPRs(t *testing.T) {
 	}
 }
 
+func TestEnrichStep_NoRunner(t *testing.T) {
+	got := enrichStep(runner.StepResult{Name: "All Tests", NoRunner: "not acquired"})
+
+	if got.Framework != noRunnerFramework {
+		t.Errorf("got framework %q, want %q", got.Framework, noRunnerFramework)
+	}
+	if len(got.Failures) != 1 || got.Failures[0].TestName != "All Tests" || got.Failures[0].Message != "not acquired" {
+		t.Errorf("unexpected failures: %+v", got.Failures)
+	}
+}
+
 // stubGHExecutor is a minimal stub for tests that need to override runner.Executor.
 type stubGHExecutor struct {
 	handlers map[string]string

@@ -79,15 +79,17 @@ func shouldSkipStep(name string) bool {
 }
 
 // GetFailedSteps retrieves the failed steps for a workflow run and fetches their logs.
+// Jobs that never got a runner come after them, with no log.
 func GetFailedSteps(ctx context.Context, runID int64) ([]StepResult, error) {
 	jobs, err := getJobsForRun(strconv.FormatInt(runID, 10))
 	if err != nil {
 		return nil, fmt.Errorf("fetching jobs: %w", err)
 	}
 
+	noRunner := collectJobsWithoutRunner(jobs)
 	toFetch := collectFailedJobSteps(jobs)
 	if len(toFetch) == 0 {
-		return nil, nil
+		return noRunner, nil
 	}
 
 	logs, err := fetchJobLogsParallel(ctx, toFetch, runID)
@@ -95,7 +97,48 @@ func GetFailedSteps(ctx context.Context, runID int64) ([]StepResult, error) {
 		return nil, err
 	}
 
-	return assembleStepResults(toFetch, logs), nil
+	return append(assembleStepResults(toFetch, logs), noRunner...), nil
+}
+
+// collectJobsWithoutRunner returns the jobs GitHub cancelled because no runner picked them up.
+func collectJobsWithoutRunner(jobs []jobInfo) []StepResult {
+	var out []StepResult
+	for _, info := range jobs {
+		if info.Conclusion != "cancelled" || len(info.Steps) > 0 {
+			continue
+		}
+		if reason := noRunnerReason(info.DatabaseID); reason != "" {
+			out = append(out, StepResult{Name: info.Name, Attempt: info.Attempt, NoRunner: reason})
+		}
+	}
+	return out
+}
+
+// noRunnerReason returns a job's annotations when one says no runner picked it up.
+// It returns "" for a job cancelled for another reason, or when they can't be read.
+func noRunnerReason(jobID int64) string {
+	out, err := Executor.Run("api",
+		"repos/{owner}/{repo}/check-runs/"+strconv.FormatInt(jobID, 10)+"/annotations")
+	if err != nil {
+		return ""
+	}
+	var annotations []struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(out), &annotations); err != nil {
+		return ""
+	}
+
+	var found bool
+	messages := make([]string, len(annotations))
+	for i, a := range annotations {
+		messages[i] = strings.TrimSpace(a.Message)
+		found = found || strings.Contains(a.Message, "not acquired by Runner")
+	}
+	if !found {
+		return ""
+	}
+	return strings.Join(messages, "\n")
 }
 
 // collectFailedJobSteps filters the job list down to jobs with failed steps,
